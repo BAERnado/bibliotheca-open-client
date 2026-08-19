@@ -62,6 +62,7 @@ fixed category from localized wording.
 Known cases include:
 
 - media types excluded from renewal by the library;
+- the maximum number of renewals being reached;
 - another renewal currently producing no later due date because the library
   calculates renewals from today instead of from the existing due date;
 - overdue media, where the reason includes the accrued overdue amount. Overdue

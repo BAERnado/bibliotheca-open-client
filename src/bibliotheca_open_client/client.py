@@ -308,7 +308,21 @@ class BibliothecaClient:
         response_loan = next((item for item in response_loans if item.copy_id == copy_id), None)
         renewed = response_loan is not None and response_loan.due_date != loan.due_date
         if not renewed and error is None:
-            raise RuntimeError("unexpected renewal response")
+            # OPEN may commit the renewal without rendering the changed due date
+            # in the immediate POST response. Verify the mutation with one GET.
+            verification_page = await self.async_fetch_account_page(
+                referer=response_page.url
+            )
+            verification_loans = await self.async_fetch_loans(verification_page)
+            response_loan = next(
+                (item for item in verification_loans if item.copy_id == copy_id),
+                None,
+            )
+            renewed = (
+                response_loan is not None and response_loan.due_date != loan.due_date
+            )
+            if not renewed:
+                raise RuntimeError("unexpected renewal response")
         return RenewalResult(
             copy_id=copy_id,
             renewed=renewed,
