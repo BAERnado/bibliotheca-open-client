@@ -124,3 +124,36 @@ class LoanTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+BRANCH_COLUMN_HTML = """
+<table id="dnn_ctr375_MainView_tpnlLoans_ucLoansView_grdViewLoans">
+  <tr><th>Auswahl</th><th>Cover</th><th>Titel</th><th>Verfasser</th>
+      <th>Mediengruppe</th><th>Zweigstelle</th><th>Fälligkeit</th><th>Verlängerung</th></tr>
+  <tr><td></td><td></td><td><a>Beispieltitel</a></td>
+      <td><span>Verfasser:</span><span>Beispielautor</span></td>
+      <td><span>Mediengruppe:</span><span>Buch</span></td>
+      <td><span>Zweigstelle:</span><span>Zentralbibliothek</span></td>
+      <td><span>Fälligkeit:</span><span>07.01.2027</span></td>
+      <td><div class="extendableRegion">
+        <input type="hidden" name="row$CopyId" value="copy-9">
+      </div></td></tr>
+</table>
+"""
+
+
+class BranchColumnTest(unittest.TestCase):
+    def test_extra_branch_column_is_skipped(self) -> None:
+        (loan,) = parse_loans(BRANCH_COLUMN_HTML)
+
+        self.assertEqual("copy-9", loan.copy_id)
+        self.assertEqual("Beispieltitel", loan.title)
+        self.assertEqual("Beispielautor", loan.author)
+        self.assertEqual("Buch", loan.media_group)
+        self.assertEqual(date(2027, 1, 7), loan.due_date)
+
+    def test_date_fallback_without_named_header(self) -> None:
+        html = BRANCH_COLUMN_HTML.replace("Fälligkeit</th>", "X</th>")
+        (loan,) = parse_loans(html)
+
+        self.assertEqual(date(2027, 1, 7), loan.due_date)
