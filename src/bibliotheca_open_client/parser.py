@@ -151,6 +151,41 @@ def _last_span_text(cell: Tag) -> str | None:
     return text or None
 
 
+_DATE = re.compile(r"^\d{2}\.\d{2}\.\d{4}$")
+_DEFAULT_COLUMNS = {"title": 2, "author": 3, "media_group": 4, "due": 5}
+_HEADER_KEYWORDS = {
+    "due": ("fällig", "faellig", "rückgabe", "rueckgabe", "leihfrist", "frist", "due"),
+    "author": ("verfasser", "autor", "author"),
+    "media_group": ("mediengruppe", "medienart", "medientyp", "group", "media"),
+}
+
+
+def _loan_columns(header: Tag | None) -> dict[str, int]:
+    """Map loan fields to columns using the header row when it names them.
+
+    Installations differ: some insert extra columns such as the branch
+    ("Zweigstelle"), so fixed indices would read the wrong cell.
+    """
+
+    columns = dict(_DEFAULT_COLUMNS)
+    if not isinstance(header, Tag):
+        return columns
+    names = [
+        cell.get_text(" ", strip=True).casefold()
+        for cell in header.find_all(["th", "td"], recursive=False)
+    ]
+    for field, keywords in _HEADER_KEYWORDS.items():
+        for index, name in enumerate(names):
+            if any(keyword in name for keyword in keywords):
+                columns[field] = index
+                break
+    return columns
+
+
+def _cell_text(cells: list[Tag], index: int) -> str | None:
+    return _last_span_text(cells[index]) if 0 <= index < len(cells) else None
+
+
 def parse_loans(
     html: str,
     renewal_statuses: tuple[RenewalStatus, ...] = (),
@@ -164,18 +199,37 @@ def parse_loans(
 
     statuses = {status.copy_id: status for status in renewal_statuses}
     rows = table.select(":scope > tbody > tr") or table.select(":scope > tr")
+    columns = _loan_columns(rows[0] if rows else None)
     loans: list[Loan] = []
     for row in rows[1:]:
         cells = row.find_all(["th", "td"], recursive=False)
         if len(cells) < 7:
             continue
         copy_id_input = row.select_one('div.extendableRegion input[name$="CopyId"]')
-        title_link = cells[2].find("a")
+        title_cell = cells[columns["title"]] if columns["title"] < len(cells) else None
+        title_link = title_cell.find("a") if isinstance(title_cell, Tag) else None
+        if not isinstance(title_link, Tag):
+            title_link = next(
+                (link for cell in cells if isinstance(link := cell.find("a"), Tag)
+                 and "extendThis" not in " ".join(link.get("class", []))),
+                None,
+            )
         if not isinstance(copy_id_input, Tag) or not isinstance(title_link, Tag):
             continue
         copy_id = str(copy_id_input.get("value", "")).strip()
         title = title_link.get_text(" ", strip=True)
-        due_text = _last_span_text(cells[5])
+        due_text = _cell_text(cells, columns["due"])
+        if due_text is None or not _DATE.match(due_text):
+            # Header did not name the column: take the first date cell after
+            # the title, which is the due date in every layout seen so far.
+            due_text = next(
+                (
+                    text
+                    for index in range(columns["title"] + 1, len(cells))
+                    if (text := _cell_text(cells, index)) and _DATE.match(text)
+                ),
+                due_text,
+            )
         if not copy_id or not title or due_text is None:
             raise ValueError("loan row is missing copy ID, title, or due date")
         try:
@@ -187,8 +241,8 @@ def parse_loans(
             Loan(
                 copy_id=copy_id,
                 title=title,
-                author=_last_span_text(cells[3]),
-                media_group=_last_span_text(cells[4]),
+                author=_cell_text(cells, columns["author"]),
+                media_group=_cell_text(cells, columns["media_group"]),
                 due_date=due_date,
                 renewal=statuses.get(copy_id),
             )
